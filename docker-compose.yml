@@ -1,0 +1,71 @@
+version: "3.9"
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: status-forge-unified
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ENABLE_WORKER: ${ENABLE_WORKER:-true}
+      MONGODB_URI: ${MONGODB_URI:-mongodb://root:strongpassword@mongo:27017/statusplatform?authSource=admin}
+      MONGODB_DB: ${MONGO_DB:-statusplatform}
+      REDIS_URI: ${REDIS_URI:-redis:6379}
+      PORT: ${PORT:-8080}
+    ports:
+      - "8080:8080"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - statusplatform
+    # Only add the NET_RAW cap if monitoring is enabled 
+    cap_add:
+      - NET_RAW  # Needed for ICMP ping monitoring tests
+
+  mongo:
+    image: mongo:7
+    container_name: status-forge-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: strongpassword
+    volumes:
+      - mongo_data:/data/db
+    ports:
+      - "27017:27017"
+    networks:
+      - statusplatform
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: status-forge-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - statusplatform
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  mongo_data:
+  redis_data:
+
+networks:
+  statusplatform:
+    driver: bridge

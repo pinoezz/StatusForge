@@ -1,0 +1,211 @@
+import React, { useEffect, useState } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import StatusPage from './pages/StatusPage'
+import StatusCategoryPage from './pages/StatusCategoryPage'
+import AdminLogin from './pages/admin/AdminLogin'
+import AdminLayout from './pages/admin/AdminLayout'
+import AdminDashboard from './pages/admin/AdminDashboard'
+import AdminComponents from './pages/admin/AdminComponents'
+import AdminSubComponents from './pages/admin/AdminSubComponents'
+import AdminIncidents from './pages/admin/AdminIncidents'
+import AdminMaintenance from './pages/admin/AdminMaintenance'
+import AdminMonitors from './pages/admin/AdminMonitors'
+import AdminMonitorLogs from './pages/admin/AdminMonitorLogs'
+import AdminSubscribers from './pages/admin/AdminSubscribers'
+import AdminMembers from './pages/admin/AdminMembers'
+import AdminActivate from './pages/admin/AdminActivate'
+import AdminProfile from './pages/admin/AdminProfile'
+import AdminSettings from './pages/admin/AdminSettings'
+import AdminWebhookChannels from './pages/admin/AdminWebhookChannels'
+import HistoryPage from './pages/HistoryPage'
+import api from './lib/api'
+import { getStoredToken, getStoredProfile, storeProfileFromAuthMe } from './lib/auth'
+import type { AuthMeResponse, UserRole } from './types'
+
+interface StoredAdminProfile {
+  role?: UserRole
+  mfaVerified?: boolean
+}
+
+function readStoredRole(): UserRole | null {
+  try {
+    const raw = localStorage.getItem('user_profile') || localStorage.getItem('admin_profile')
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as StoredAdminProfile
+    return parsed.role ?? null
+  } catch {
+    return null
+  }
+}
+
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const token = getStoredToken()
+  const [authChecked, setAuthChecked] = useState(!!token)
+  const [authorized, setAuthorized] = useState(!!token)
+  const [profile, setProfile] = useState(getStoredProfile())
+  const location = useLocation()
+
+  useEffect(() => {
+    if (token) {
+      setAuthorized(true)
+      setAuthChecked(true)
+      setProfile(getStoredProfile())
+      return
+    }
+
+    let cancelled = false
+
+    async function bootstrapAuth() {
+      try {
+        const res = await api.get<AuthMeResponse>('/auth/me')
+        if (cancelled) return
+        storeProfileFromAuthMe(res.data)
+        setProfile(getStoredProfile())
+        setAuthorized(true)
+      } catch {
+        if (cancelled) return
+        setAuthorized(false)
+      } finally {
+        if (!cancelled) {
+          setAuthChecked(true)
+        }
+      }
+    }
+
+    void bootstrapAuth()
+
+    return () => {
+      cancelled = true
+    }
+  }, [token])
+
+  if (!authChecked) {
+    return <div className="min-h-screen flex items-center justify-center text-sm text-gray-500">Loading...</div>
+  }
+
+  if (!authorized) return <Navigate to="/admin/login" replace />
+
+  const isProfileRoute = location.pathname === '/admin/profile'
+  const isMfaComplete = profile?.mfaVerified ?? false
+
+  if (!isMfaComplete && !isProfileRoute) {
+    return <Navigate to="/admin/profile" replace />
+  }
+
+  return <>{children}</>
+}
+
+function RoleRoute({ allowed, children }: { allowed: UserRole[]; children: React.ReactNode }) {
+  const role = readStoredRole()
+  if (!role || !allowed.includes(role)) return <Navigate to="/admin/incidents" replace />
+  return <>{children}</>
+}
+
+function AdminIndexRedirect() {
+  const profile = getStoredProfile()
+  const role = readStoredRole()
+
+  if (!(profile?.mfaVerified ?? false)) {
+    return <Navigate to="/admin/profile" replace />
+  }
+
+  if (role === 'operator') return <Navigate to="/admin/incidents" replace />
+  return <AdminDashboard />
+}
+
+export default function App() {
+  return (
+    <Routes>
+      {/* Public status page */}
+      <Route path="/" element={<StatusPage />} />
+      <Route path="/status/:categoryPrefix" element={<StatusCategoryPage />} />
+      <Route path="/history" element={<HistoryPage />} />
+
+      {/* Admin auth */}
+      <Route path="/login" element={<AdminLogin />} />
+      <Route path="/admin/login" element={<AdminLogin />} />
+      <Route path="/admin/activate" element={<AdminActivate />} />
+      {/* Admin protected routes */}
+      <Route
+        path="/admin"
+        element={
+          <ProtectedRoute>
+            <AdminLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<AdminIndexRedirect />} />
+        <Route path="profile" element={<AdminProfile />} />
+        <Route
+          path="components"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminComponents />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="subcomponents"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminSubComponents />
+            </RoleRoute>
+          }
+        />
+        <Route path="incidents" element={<AdminIncidents />} />
+        <Route path="maintenance" element={<AdminMaintenance />} />
+        <Route
+          path="monitors"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminMonitors />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="monitors/:id/logs"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminMonitorLogs />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="subscribers"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminSubscribers />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="webhook-channels"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminWebhookChannels />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="users"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminMembers />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="settings"
+          element={
+            <RoleRoute allowed={['admin']}>
+              <AdminSettings />
+            </RoleRoute>
+          }
+        />
+        <Route path="members" element={<Navigate to="/admin/users" replace />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
